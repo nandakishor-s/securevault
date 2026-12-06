@@ -2,6 +2,17 @@
 
 An offline password manager for Android and iOS, built with Flutter.
 
+<p align="center">
+  <a href="https://github.com/nandakishor-s/securevault/releases/latest/download/SecureVault-1.0.apk">
+    <img src="https://img.shields.io/badge/Download-APK%20(16.9%20MB)-3D5AFE?style=for-the-badge&logo=android&logoColor=white" alt="Download APK">
+  </a>
+  <a href="https://github.com/nandakishor-s/securevault/releases/latest">
+    <img src="https://img.shields.io/github/v/release/nandakishor-s/securevault?style=for-the-badge&label=Release&color=7C4DFF" alt="Latest release">
+  </a>
+</p>
+
+<p align="center"><sub>Android 7.0+ · 64-bit phones · <a href="https://github.com/nandakishor-s/securevault/releases/latest">install guide and SHA-256</a></sub></p>
+
 ![Architecture](docs/architecture.png)
 
 ![Key hierarchy and encryption](docs/encryption-flow.png)
@@ -35,7 +46,7 @@ Release builds are signed with the private key `android/securevault-release.jks`
 
 ## Install (Android)
 
-Download `SecureVault-1.0.apk` from Releases, open it, and allow "Install unknown apps" when asked.
+Download [`SecureVault-1.0.apk`](https://github.com/nandakishor-s/securevault/releases/latest/download/SecureVault-1.0.apk) from [Releases](https://github.com/nandakishor-s/securevault/releases/latest), open it, and allow "Install unknown apps" when asked.
 
 ## Code map
 
