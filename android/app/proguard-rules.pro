@@ -1,0 +1,3 @@
+-keep class design.codeux.biometric_storage.** { *; }
+-keep class androidx.biometric.** { *; }
+-dontwarn com.google.android.play.core.**
