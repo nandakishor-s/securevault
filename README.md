@@ -49,3 +49,9 @@ Download `SecureVault-1.0.apk` from Releases, open it, and allow "Install unknow
 
 Diagrams: `python3 tool/generate_diagrams.py docs` (SVG; PNGs rendered with headless Chrome).
 Icons: `flutter test tool/generate_icons.dart`.
+
+## Contact
+
+Built by [@nandakishor-s](https://github.com/nandakishor-s).
+For questions, feedback or opportunities, email **nandakishor007.official@gmail.com**.
+To report a bug, please [open an issue](https://github.com/nandakishor-s/securevault/issues).
