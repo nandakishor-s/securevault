@@ -82,8 +82,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
                   Text(
-                    'Your passwords are encrypted on this device with AES-256. '
-                    'Nothing ever leaves your phone.',
+                    'Your passwords are encrypted and never leave your phone.',
                     textAlign: TextAlign.center,
                     style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
                   ),
@@ -113,25 +112,12 @@ class _SetupScreenState extends State<SetupScreen> {
                       ),
                     ),
                   const SizedBox(height: 16),
-                  PasswordField(
-                    controller: _pw,
+                  NewPasswordFields(
+                    password: _pw,
+                    confirm: _confirm,
+                    onSubmitted: _create,
                     label: 'Master password',
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => setState(() {}),
-                    validator: (v) {
-                      if (v == null || v.length < 8) return 'Use at least 8 characters';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  StrengthBar(password: _pw.text),
-                  const SizedBox(height: 16),
-                  PasswordField(
-                    controller: _confirm,
-                    label: 'Confirm master password',
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _create(),
-                    validator: (v) => v != _pw.text ? 'Passwords do not match' : null,
+                    confirmLabel: 'Confirm master password',
                   ),
                   const SizedBox(height: 20),
                   Card(
@@ -153,7 +139,7 @@ class _SetupScreenState extends State<SetupScreen> {
                           onChanged: (v) => setState(() => _ack = v ?? false),
                           controlAffinity: ListTileControlAffinity.leading,
                           title: Text(
-                            'I understand my master password cannot be recovered if I forget it.',
+                            'I understand that if I forget this password and have not set up account recovery, my data cannot be restored.',
                             style: t.textTheme.bodyMedium,
                           ),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -162,15 +148,11 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 28),
-                  FilledButton(
-                    onPressed: _busy ? null : _create,
-                    child: _busy
-                        ? const SizedBox.square(
-                            dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
-                        : Text(_restore == null ? 'Create vault' : 'Create vault & restore'),
+                  BusyButton(
+                    label: _restore == null ? 'Create vault' : 'Create vault & restore',
+                    busy: _busy,
+                    onPressed: _create,
                   ),
-                  const SizedBox(height: 20),
-                  const _Features(),
                 ],
               ),
             ),
@@ -178,31 +160,5 @@ class _SetupScreenState extends State<SetupScreen> {
         ),
       ),
     );
-  }
-}
-
-class _Features extends StatelessWidget {
-  const _Features();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    Widget item(IconData i, String s) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(children: [
-            Icon(i, size: 18, color: t.colorScheme.primary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(s,
-                  style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
-            ),
-          ]),
-        );
-    return Column(children: [
-      item(Icons.enhanced_encryption_outlined, 'AES-256-GCM encryption at rest'),
-      item(Icons.memory_rounded, 'Argon2id key derivation against brute force'),
-      item(Icons.wifi_off_rounded, 'Offline only, no internet permission'),
-      item(Icons.screenshot_monitor_outlined, 'Screenshots and screen recording blocked'),
-    ]);
   }
 }

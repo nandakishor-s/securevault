@@ -8,6 +8,7 @@ import '../widgets/common.dart';
 import 'entry_detail.dart';
 import 'entry_edit_screen.dart';
 import 'generator_sheet.dart';
+import 'recovery_setup_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -101,11 +102,14 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('Passwords'),
         actions: actions,
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _add,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add'),
-      ),
+      // The empty state has its own add button.
+      floatingActionButton: c.entries.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _add,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add'),
+            ),
       body: SafeArea(
         top: false,
         child: expanded
@@ -166,12 +170,13 @@ class _ListPane extends StatelessWidget {
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
+        const SliverToBoxAdapter(child: _RecoveryTip()),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: SearchBar(
               controller: search,
-              hintText: 'Search $total item${total == 1 ? '' : 's'}',
+              hintText: 'Search',
               elevation: const WidgetStatePropertyAll(0),
               leading: const Padding(
                 padding: EdgeInsets.only(left: 6),
@@ -211,7 +216,7 @@ class _ListPane extends StatelessWidget {
             child: EmptyState(
               icon: Icons.lock_person_outlined,
               title: 'Your vault is empty',
-              message: 'Add your first password. It is encrypted before it is saved.',
+              message: 'Add your first password to get started.',
               action: FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(minimumSize: const Size(180, 48)),
                 onPressed: onAdd,
@@ -256,6 +261,50 @@ class _ListPane extends StatelessWidget {
           onTap: () => onOpen(list[i]),
         ),
       );
+}
+
+/// One-time nudge to set up recovery, shown until done or dismissed.
+class _RecoveryTip extends StatelessWidget {
+  const _RecoveryTip();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = VaultScope.of(context);
+    if (c.recoveryEnabled || !c.deviceAvailable || c.settings.recoveryTipHidden) {
+      return const SizedBox.shrink();
+    }
+    final t = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Set up account recovery', style: t.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text('So you can get back in if you forget your master password.',
+                style:
+                    t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(children: [
+                TextButton(
+                  onPressed: () =>
+                      c.updateSettings(c.settings.copyWith(recoveryTipHidden: true)),
+                  child: const Text('Not now'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const RecoverySetupScreen())),
+                  child: const Text('Set up'),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 class _EntryTile extends StatelessWidget {

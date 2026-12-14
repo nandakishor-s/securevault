@@ -13,25 +13,34 @@ class DeviceUnlockException implements Exception {
   final DeviceUnlockError error;
 }
 
-/// Keeps a copy of the vault key inside the phone's secure hardware
+/// What is being kept in secure hardware. Each slot has its own hardware key.
+enum DeviceSlot {
+  /// Copy of the vault key, for phone-lock unlock.
+  vaultKey('securevault_key_v1', 'Unlock SecureVault', 'Use your phone lock'),
+
+  /// Random half of the recovery key; useless without the security answers.
+  recovery('securevault_recovery_v1', 'Confirm it\'s you', 'Account recovery needs your phone lock');
+
+  const DeviceSlot(this.storageName, this.title, this.subtitle);
+  final String storageName;
+  final String title;
+  final String subtitle;
+
+  PromptInfo get prompt => PromptInfo(
+        androidPromptInfo: AndroidPromptInfo(
+          title: title,
+          subtitle: subtitle,
+          negativeButton: 'Cancel',
+          confirmationRequired: false,
+        ),
+        iosPromptInfo: IosPromptInfo(saveTitle: title, accessTitle: title),
+      );
+}
+
+/// Keeps secrets (a copy of the vault key, the recovery secret) inside the phone's secure hardware
 /// (Android Keystore / iOS Keychain). The hardware only releases it after the
 /// user passes the phone's own lock: fingerprint, face, PIN, pattern or password.
 class DeviceKeyStore {
-  static const _name = 'securevault_key_v1';
-
-  static const _prompt = PromptInfo(
-    androidPromptInfo: AndroidPromptInfo(
-      title: 'Unlock SecureVault',
-      subtitle: 'Use your phone lock',
-      negativeButton: 'Cancel',
-      confirmationRequired: false,
-    ),
-    iosPromptInfo: IosPromptInfo(
-      saveTitle: 'Enable phone-lock unlock for SecureVault',
-      accessTitle: 'Unlock SecureVault',
-    ),
-  );
-
   Future<bool> isAvailable() async {
     if (!(Platform.isAndroid || Platform.isIOS)) return false;
     try {
@@ -47,30 +56,30 @@ class DeviceKeyStore {
     }
   }
 
-  Future<BiometricStorageFile> _file() => BiometricStorage().getStorage(
-        _name,
+  Future<BiometricStorageFile> _file(DeviceSlot slot) => BiometricStorage().getStorage(
+        slot.storageName,
         options: StorageFileInitOptions(
           // Key usable only for 5 s right after a successful phone-lock check.
           authenticationValidityDurationSeconds: 5,
           androidBiometricOnly: false,
           darwinBiometricOnly: false,
         ),
-        promptInfo: _prompt,
+        promptInfo: slot.prompt,
       );
 
-  Future<void> store(Uint8List key) => _guard(() async {
-        await (await _file()).write(base64Encode(key));
+  Future<void> store(Uint8List key, {DeviceSlot slot = DeviceSlot.vaultKey}) => _guard(() async {
+        await (await _file(slot)).write(base64Encode(key));
       });
 
-  Future<Uint8List> load() => _guard(() async {
-        final v = await (await _file()).read();
+  Future<Uint8List> load({DeviceSlot slot = DeviceSlot.vaultKey}) => _guard(() async {
+        final v = await (await _file(slot)).read();
         if (v == null) throw const DeviceUnlockException(DeviceUnlockError.keyInvalidated);
         return base64Decode(v);
       });
 
-  Future<void> remove() async {
+  Future<void> remove({DeviceSlot slot = DeviceSlot.vaultKey}) async {
     try {
-      await (await _file()).delete();
+      await (await _file(slot)).delete();
     } catch (_) {/* already gone */}
   }
 
@@ -84,6 +93,9 @@ class DeviceKeyStore {
           e.code == AuthExceptionCode.canceled ||
           e.code == AuthExceptionCode.timeout) {
         throw const DeviceUnlockException(DeviceUnlockError.cancelled);
+      }
+      if (e.message.contains('invalidated')) {
+        throw const DeviceUnlockException(DeviceUnlockError.keyInvalidated);
       }
       throw const DeviceUnlockException(DeviceUnlockError.failed);
     } catch (e) {

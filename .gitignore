@@ -46,3 +46,4 @@ app.*.map.json
 
 # Built app files for sharing
 /dist/
+RESUME.txt

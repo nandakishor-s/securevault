@@ -9,6 +9,7 @@ import 'crypto.dart';
 import 'device_key_store.dart';
 import 'models.dart';
 import 'platform_bridge.dart';
+import 'recovery.dart';
 import 'vault_repository.dart';
 
 enum VaultStatus { loading, needsSetup, locked, unlocked }
@@ -36,6 +37,40 @@ class UnlockDeviceFailed extends UnlockResult {
   final DeviceUnlockError error;
 }
 
+/// Steps of resetting a forgotten master password.
+enum RecoveryStage {
+  /// Nothing verified yet: the phone lock comes first.
+  idle,
+
+  /// Phone lock passed; waiting for the security answers.
+  questions,
+
+  /// Both factors passed; the user may choose a new master password.
+  newPassword,
+}
+
+sealed class RecoveryResult {
+  const RecoveryResult();
+}
+
+class RecoveryOk extends RecoveryResult {
+  const RecoveryOk();
+}
+
+class RecoveryWrongAnswers extends RecoveryResult {
+  const RecoveryWrongAnswers(this.attemptsBeforeDelay);
+  final int attemptsBeforeDelay;
+}
+
+class RecoveryThrottled extends RecoveryResult {
+  const RecoveryThrottled();
+}
+
+/// The session ended meanwhile (app left or timed out); start again.
+class RecoveryExpired extends RecoveryResult {
+  const RecoveryExpired();
+}
+
 /// Holds the vault state. Decrypted data only exists in memory while unlocked
 /// and is dropped (keys zeroed) on lock.
 class VaultController extends ChangeNotifier with WidgetsBindingObserver {
@@ -54,6 +89,11 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   List<VaultEntry> _entries = const [];
   VaultSettings _settings = const VaultSettings();
   UnlockGuard _guard = const UnlockGuard();
+  UnlockGuard _recoveryGuard = const UnlockGuard();
+
+  /// Only set while a password reset is in progress.
+  Uint8List? _recoverySecret;
+  Uint8List? _recoveredKey;
 
   bool _deviceAvailable = false;
   bool get deviceAvailable => _deviceAvailable;
@@ -71,15 +111,30 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   List<VaultEntry> get entries => _entries;
   VaultSettings get settings => _settings;
-  DateTime? get lockedUntil {
-    final u = _guard.lockedUntil;
+  DateTime? get lockedUntil => _active(_guard);
+  DateTime? get recoveryLockedUntil => _active(_recoveryGuard);
+
+  static DateTime? _active(UnlockGuard g) {
+    final u = g.lockedUntil;
     return u != null && u.isAfter(DateTime.now()) ? u : null;
   }
+
+  bool get recoveryEnabled => _file?.recovery != null;
+  RecoveryStage get recoveryStage => _recoveredKey != null
+      ? RecoveryStage.newPassword
+      : _recoverySecret != null
+          ? RecoveryStage.questions
+          : RecoveryStage.idle;
+
+  /// Hidden until the phone lock is passed, so a stranger can't read them.
+  List<String> get recoveryQuestionList =>
+      _recoverySecret == null ? const [] : _file?.recovery?.questions ?? const [];
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     _deviceAvailable = await _device.isAvailable();
     _guard = await _repo.readGuard();
+    _recoveryGuard = await _repo.readGuard(recovery: true);
     if (await _repo.exists()) {
       _file = await _repo.read();
       _status = VaultStatus.locked;
@@ -171,6 +226,10 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       _guard = const UnlockGuard();
       await _repo.writeGuard(_guard);
     }
+    if (_recoveryGuard.failed > 0) {
+      _recoveryGuard = const UnlockGuard();
+      await _repo.writeGuard(_recoveryGuard, recovery: true);
+    }
     _setUnlocked();
   }
 
@@ -182,6 +241,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void lock() {
+    cancelRecovery();
     if (_status != VaultStatus.unlocked) return;
     VaultCrypto.wipe(_key);
     _key = null;
@@ -275,14 +335,148 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       VaultCrypto.wipe(oldKek);
     }
-    final kdf = KdfParams.generate();
-    final kek = await VaultCrypto.deriveKey(newPw, kdf);
-    file
-      ..kdf = kdf
-      ..wrappedKey = await VaultCrypto.encrypt(kek, _key!, aad: VaultRepository.aadKey);
-    VaultCrypto.wipe(kek);
-    await _persist();
+    await _setMasterPassword(newPw);
     return true;
+  }
+
+  Future<void> _setMasterPassword(String newPw) async {
+    final current = _key;
+    if (current == null) throw StateError('Vault is locked');
+    // Own copy: auto-lock zeroes [_key], which must never end up in the wrapper.
+    final key = Uint8List.fromList(current);
+    try {
+      await _wrapKey(key, newPw);
+      await _writeFile();
+    } finally {
+      VaultCrypto.wipe(key);
+    }
+  }
+
+  Future<void> _wrapKey(Uint8List key, String password) async {
+    final kdf = KdfParams.generate();
+    final kek = await VaultCrypto.deriveKey(password, kdf);
+    try {
+      final wrapped = await VaultCrypto.encrypt(kek, key, aad: VaultRepository.aadKey);
+      _file!
+        ..kdf = kdf
+        ..wrappedKey = wrapped;
+    } finally {
+      VaultCrypto.wipe(kek);
+    }
+  }
+
+  // ------------------------------------------------------------- recovery
+
+  /// Saves the security questions. Asks for the phone lock.
+  /// Throws [DeviceUnlockException] if that check fails.
+  Future<void> setUpRecovery(List<String> questions, List<String> answers) async {
+    final key = Uint8List.fromList(_key!);
+    final secret = VaultCrypto.randomBytes(32);
+    try {
+      final data = await RecoveryData.create(
+        questions: questions,
+        answers: answers,
+        deviceSecret: secret,
+        vaultKey: key,
+      );
+      _authInProgress = true;
+      try {
+        await _device.store(secret, slot: DeviceSlot.recovery);
+      } on DeviceUnlockException catch (e) {
+        if (e.error != DeviceUnlockError.keyInvalidated) rethrow;
+        // Left over from a phone lock that was since removed: start clean.
+        await _device.remove(slot: DeviceSlot.recovery);
+        await _device.store(secret, slot: DeviceSlot.recovery);
+      } finally {
+        _authInProgress = false;
+      }
+      _file!.recovery = data;
+      await _writeFile();
+      notifyListeners();
+    } finally {
+      VaultCrypto.wipe(key);
+      VaultCrypto.wipe(secret);
+    }
+  }
+
+  Future<void> removeRecovery() async {
+    _file!.recovery = null;
+    await _writeFile();
+    await _device.remove(slot: DeviceSlot.recovery);
+    notifyListeners();
+  }
+
+  /// Step 1: phone lock. Throws [DeviceUnlockException] if it fails.
+  Future<void> startRecovery() async {
+    cancelRecovery();
+    _authInProgress = true;
+    try {
+      _recoverySecret = await _device.load(slot: DeviceSlot.recovery);
+    } finally {
+      _authInProgress = false;
+    }
+    _resetIdle();
+    notifyListeners();
+  }
+
+  /// Step 2: security answers, in the order of [recoveryQuestionList].
+  Future<RecoveryResult> answerRecovery(List<String> answers) async {
+    if (recoveryLockedUntil != null) return const RecoveryThrottled();
+    final session = _recoverySecret;
+    final recovery = _file?.recovery;
+    if (session == null || recovery == null) return const RecoveryExpired();
+    final secret = Uint8List.fromList(session);
+    try {
+      final key = await recovery.open(answers, secret);
+      if (!identical(session, _recoverySecret)) {
+        VaultCrypto.wipe(key);
+        return const RecoveryExpired();
+      }
+      _recoveredKey = key;
+      notifyListeners();
+      return const RecoveryOk();
+    } on DecryptionFailed {
+      _recoveryGuard =
+          _recoveryGuard.registerFailure(DateTime.now(), tries: UnlockGuard.recoveryTries);
+      await _repo.writeGuard(_recoveryGuard, recovery: true);
+      notifyListeners();
+      if (recoveryLockedUntil != null) return const RecoveryThrottled();
+      return RecoveryWrongAnswers(UnlockGuard.recoveryTries - _recoveryGuard.failed);
+    } finally {
+      VaultCrypto.wipe(secret);
+    }
+  }
+
+  /// Step 3: replaces the master password and opens the vault.
+  Future<RecoveryResult> finishRecovery(String newPassword) async {
+    final session = _recoveredKey;
+    if (session == null) return const RecoveryExpired();
+    final key = Uint8List.fromList(session);
+    await _wrapKey(key, newPassword);
+    await _writeFile();
+    if (!identical(session, _recoveredKey)) {
+      // App was left meanwhile. The new password is saved, but stay locked.
+      VaultCrypto.wipe(key);
+      return const RecoveryOk();
+    }
+    cancelRecovery();
+    if (_status == VaultStatus.unlocked) {
+      VaultCrypto.wipe(key);
+      _resetIdle();
+    } else {
+      await _open(key);
+    }
+    return const RecoveryOk();
+  }
+
+  /// Forgets any half-finished reset and wipes its keys.
+  void cancelRecovery() {
+    if (_recoverySecret == null && _recoveredKey == null) return;
+    VaultCrypto.wipe(_recoverySecret);
+    VaultCrypto.wipe(_recoveredKey);
+    _recoverySecret = null;
+    _recoveredKey = null;
+    notifyListeners();
   }
 
   /// Throws [DeviceUnlockException] if the phone lock check fails.
@@ -309,9 +503,11 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> eraseVault() async {
     lock();
     await _device.remove();
+    await _device.remove(slot: DeviceSlot.recovery);
     await _repo.erase();
     _file = null;
     _guard = const UnlockGuard();
+    _recoveryGuard = const UnlockGuard();
     _status = VaultStatus.needsSetup;
     notifyListeners();
   }
@@ -329,19 +525,30 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Saves are serialized so concurrent edits can't interleave writes.
   Future<void> _persist() {
-    _saveChain = _saveChain.then((_) async {
+    final done = _saveChain.then((_) async {
       if (_key == null || _file == null) return;
       _file!.data = await _encryptPayload();
       await _repo.write(_file!);
     });
-    return _saveChain;
+    // One failed save must not block the ones after it.
+    _saveChain = done.catchError((_) {});
+    return done;
+  }
+
+  /// Saves header changes (password, recovery) without touching the entries.
+  Future<void> _writeFile() {
+    final done = _saveChain.then((_) async {
+      if (_file != null) await _repo.write(_file!);
+    });
+    _saveChain = done.catchError((_) {});
+    return done;
   }
 
   // ------------------------------------------------------------ auto-lock
 
   /// Called on every touch while unlocked.
   void userActivity() {
-    if (_status == VaultStatus.unlocked) _resetIdle();
+    if (_status == VaultStatus.unlocked || recoveryStage != RecoveryStage.idle) _resetIdle();
   }
 
   void _resetIdle() {
@@ -380,6 +587,7 @@ class VaultController extends ChangeNotifier with WidgetsBindingObserver {
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
         if (_authInProgress) return;
+        cancelRecovery();
         _obscured = true;
         _backgroundedAt ??= DateTime.now();
         if (_settings.autoLockSeconds == 0) lock();

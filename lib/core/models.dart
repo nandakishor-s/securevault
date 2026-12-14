@@ -107,6 +107,7 @@ class VaultSettings {
     this.autoLockSeconds = 0,
     this.clipboardClearSeconds = 30,
     this.lastBackup,
+    this.recoveryTipHidden = false,
   });
 
   factory VaultSettings.fromJson(Map<String, dynamic>? j) {
@@ -115,6 +116,7 @@ class VaultSettings {
       autoLockSeconds: j?['autoLock'] as int? ?? 0,
       clipboardClearSeconds: j?['clip'] as int? ?? 30,
       lastBackup: lb == null ? null : DateTime.fromMillisecondsSinceEpoch(lb),
+      recoveryTipHidden: j?['noRecoveryTip'] as bool? ?? false,
     );
   }
 
@@ -123,16 +125,26 @@ class VaultSettings {
   final int clipboardClearSeconds;
   final DateTime? lastBackup;
 
-  VaultSettings copyWith({int? autoLockSeconds, int? clipboardClearSeconds, DateTime? lastBackup}) =>
+  /// The user dismissed the "set up recovery" card on the home screen.
+  final bool recoveryTipHidden;
+
+  VaultSettings copyWith({
+    int? autoLockSeconds,
+    int? clipboardClearSeconds,
+    DateTime? lastBackup,
+    bool? recoveryTipHidden,
+  }) =>
       VaultSettings(
         autoLockSeconds: autoLockSeconds ?? this.autoLockSeconds,
         clipboardClearSeconds: clipboardClearSeconds ?? this.clipboardClearSeconds,
         lastBackup: lastBackup ?? this.lastBackup,
+        recoveryTipHidden: recoveryTipHidden ?? this.recoveryTipHidden,
       );
 
   Map<String, dynamic> toJson() => {
         'autoLock': autoLockSeconds,
         'clip': clipboardClearSeconds,
+        if (recoveryTipHidden) 'noRecoveryTip': true,
         if (lastBackup != null) 'lastBackup': lastBackup!.millisecondsSinceEpoch,
       };
 }

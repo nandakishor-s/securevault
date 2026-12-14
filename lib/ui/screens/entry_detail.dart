@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../core/password_tools.dart';
 import '../../core/platform_bridge.dart';
 import '../../core/vault_controller.dart';
 import '../theme.dart';
@@ -95,7 +96,7 @@ class _EntryDetailViewState extends State<EntryDetailView> {
       children: [
         _RoundAction(
           icon: e.favorite ? Icons.star_rounded : Icons.star_outline_rounded,
-          label: e.favorite ? 'Favorite' : 'Favorite',
+          label: 'Favorite',
           color: e.favorite ? Colors.amber.shade600 : null,
           onTap: () => c.toggleFavorite(e),
         ),
@@ -125,13 +126,10 @@ class _EntryDetailViewState extends State<EntryDetailView> {
                 textAlign: TextAlign.center,
                 style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            Center(
-              child: Chip(
-                avatar: Icon(e.category.icon, size: 16),
-                label: Text(e.category.label),
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
+            Text(e.category.label,
+                textAlign: TextAlign.center,
+                style:
+                    t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 16),
             actionsRow,
             const SizedBox(height: 24),
@@ -157,10 +155,11 @@ class _EntryDetailViewState extends State<EntryDetailView> {
                       onPressed: () => setState(() => _reveal = !_reveal),
                     ),
                     onCopy: () => _copy('Password', e.password, secret: true),
-                    footer: Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: StrengthBar(password: e.password),
-                    ),
+                    // Short PINs are always "weak", so only logins are flagged.
+                    footer: e.category == EntryCategory.login && _isWeak(e.password)
+                        ? Text('Weak password',
+                            style: t.textTheme.labelMedium?.copyWith(color: t.colorScheme.error))
+                        : null,
                   ),
                 ],
                 if (e.url.isNotEmpty) ...[
@@ -190,7 +189,7 @@ class _EntryDetailViewState extends State<EntryDetailView> {
             ],
             const SizedBox(height: 18),
             Text(
-              'Modified ${_date(e.updated)}  ·  Created ${_date(e.created)}',
+              'Last changed ${_date(e.updated)}',
               textAlign: TextAlign.center,
               style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
             ),
@@ -199,6 +198,9 @@ class _EntryDetailViewState extends State<EntryDetailView> {
       ),
     );
   }
+
+  static bool _isWeak(String p) =>
+      StrengthMeter.evaluate(p).level <= Strength.weak.level;
 
   static String _date(DateTime d) {
     const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

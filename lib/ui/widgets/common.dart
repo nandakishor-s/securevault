@@ -264,3 +264,119 @@ void showToast(BuildContext context, String msg, {IconData icon = Icons.check_ci
     ]),
   ));
 }
+
+/// New password + confirmation with a strength meter. Wrap in a [Form].
+class NewPasswordFields extends StatefulWidget {
+  const NewPasswordFields({
+    super.key,
+    required this.password,
+    required this.confirm,
+    required this.onSubmitted,
+    this.label = 'New master password',
+    this.confirmLabel = 'Confirm new password',
+  });
+
+  final TextEditingController password;
+  final TextEditingController confirm;
+  final VoidCallback onSubmitted;
+  final String label;
+  final String confirmLabel;
+
+  @override
+  State<NewPasswordFields> createState() => _NewPasswordFieldsState();
+}
+
+class _NewPasswordFieldsState extends State<NewPasswordFields> {
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PasswordField(
+            controller: widget.password,
+            label: widget.label,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => setState(() {}),
+            validator: (v) => (v == null || v.length < 8) ? 'Use at least 8 characters' : null,
+          ),
+          const SizedBox(height: 10),
+          StrengthBar(password: widget.password.text),
+          const SizedBox(height: 16),
+          PasswordField(
+            controller: widget.confirm,
+            label: widget.confirmLabel,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => widget.onSubmitted(),
+            validator: (v) => v != widget.password.text ? 'Passwords do not match' : null,
+          ),
+        ],
+      );
+}
+
+/// Full-width primary button that shows a spinner while [busy].
+class BusyButton extends StatelessWidget {
+  const BusyButton({super.key, required this.label, required this.busy, required this.onPressed});
+  final String label;
+  final bool busy;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+        onPressed: busy ? null : onPressed,
+        child: busy
+            ? const SizedBox.square(
+                dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+            : Text(label),
+      );
+}
+
+/// Inline error message.
+class ErrorNotice extends StatelessWidget {
+  const ErrorNotice(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cs.errorContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        Icon(Icons.error_outline_rounded, color: cs.onErrorContainer, size: 20),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: TextStyle(color: cs.onErrorContainer))),
+      ]),
+    );
+  }
+}
+
+/// "1m 05s" style countdown text.
+String formatWait(DateTime until) {
+  final d = until.difference(DateTime.now());
+  final m = d.inMinutes, s = d.inSeconds % 60;
+  return m > 0 ? '${m}m ${s.toString().padLeft(2, '0')}s' : '${s}s';
+}
+
+/// Input for a security answer. Visible, so typos are easy to spot, but kept
+/// out of keyboard suggestions.
+class AnswerField extends StatelessWidget {
+  const AnswerField({super.key, required this.controller, this.enabled = true, this.validator});
+  final TextEditingController controller;
+  final bool enabled;
+  final FormFieldValidator<String>? validator;
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+        controller: controller,
+        enabled: enabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(hintText: 'Answer'),
+        validator:
+            validator ?? (v) => (v == null || v.trim().isEmpty) ? 'Enter your answer' : null,
+      );
+}

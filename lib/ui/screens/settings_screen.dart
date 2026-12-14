@@ -5,6 +5,8 @@ import '../../core/vault_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'backup_screen.dart';
+import 'recovery_setup_screen.dart';
+import 'reset_password_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -74,24 +76,22 @@ class SettingsScreen extends StatelessWidget {
                     leading: const Icon(Icons.password_rounded),
                     title: const Text('Change master password'),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const ChangePasswordScreen())),
+                    onTap: () => _changePassword(context),
                   ),
-                ]),
-                const SectionLabel('Backup'),
-                _Group(children: [
                   ListTile(
-                    leading: const Icon(Icons.backup_outlined),
-                    title: const Text('Backup & restore'),
-                    subtitle: Text(c.settings.lastBackup == null
-                        ? 'No backup yet'
-                        : 'Last backup ${formatDate(c.settings.lastBackup!)}'),
+                    enabled: c.deviceAvailable || c.recoveryEnabled,
+                    leading: const Icon(Icons.help_outline_rounded),
+                    title: const Text('Account recovery'),
+                    subtitle: Text(c.recoveryEnabled
+                        ? 'On'
+                        : c.deviceAvailable
+                            ? 'Reset a forgotten master password'
+                            : 'Set a screen lock on your phone first'),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context)
-                        .push(MaterialPageRoute(builder: (_) => const BackupScreen())),
+                    onTap: () => _recovery(context),
                   ),
                 ]),
-                const SectionLabel('Protection'),
+                const SectionLabel('Privacy'),
                 _Group(children: [
                   ListTile(
                     leading: const Icon(Icons.timer_outlined),
@@ -107,34 +107,27 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () => pick('Clear clipboard', _clip, c.settings.clipboardClearSeconds,
                         (v) => c.updateSettings(c.settings.copyWith(clipboardClearSeconds: v))),
                   ),
+                ]),
+                const SectionLabel('Data'),
+                _Group(children: [
                   ListTile(
-                    leading: const Icon(Icons.lock_clock_outlined),
-                    title: const Text('Lock when idle'),
-                    subtitle: Text('After ${VaultController.idleTimeout.inMinutes} minutes without a touch'),
+                    leading: const Icon(Icons.backup_outlined),
+                    title: const Text('Backup & restore'),
+                    subtitle: Text(c.settings.lastBackup == null
+                        ? 'No backup yet'
+                        : 'Last backup ${formatDate(c.settings.lastBackup!)}'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context)
+                        .push(MaterialPageRoute(builder: (_) => const BackupScreen())),
                   ),
-                ]),
-                const SectionLabel('Security details'),
-                _Group(children: [
-                  _info(context, Icons.enhanced_encryption_outlined, 'Encryption',
-                      'AES-256-GCM authenticated encryption for all vault data'),
-                  _info(context, Icons.memory_rounded, 'Key derivation',
-                      'Argon2id (32 MiB memory) with a random 128-bit salt'),
-                  _info(context, Icons.developer_board_rounded, 'Hardware key storage',
-                      'Phone-lock key kept in Android Keystore / iOS Keychain'),
-                  _info(context, Icons.wifi_off_rounded, 'Offline',
-                      'No internet permission. Data never leaves this device'),
-                ]),
-                const SectionLabel('Danger zone'),
-                _Group(children: [
                   ListTile(
                     leading: Icon(Icons.delete_forever_outlined, color: t.colorScheme.error),
                     title: Text('Erase vault', style: TextStyle(color: t.colorScheme.error)),
-                    subtitle: const Text('Permanently delete all items from this device'),
                     onTap: () => _erase(context),
                   ),
                 ]),
                 const SizedBox(height: 24),
-                Text('SecureVault 1.0 · ${c.entries.length} items',
+                Text('SecureVault 1.1',
                     textAlign: TextAlign.center,
                     style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
               ],
@@ -145,11 +138,53 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _info(BuildContext context, IconData icon, String title, String body) => ListTile(
-        leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-        title: Text(title),
-        subtitle: Text(body),
-      );
+  /// Phone lock, then security questions, then the new password.
+  Future<void> _changePassword(BuildContext context) async {
+    final c = VaultScope.read(context);
+    final nav = Navigator.of(context);
+    if (!c.deviceAvailable) {
+      // No screen lock on this phone, so the old password is the only proof.
+      await nav.push(MaterialPageRoute(builder: (_) => const ChangePasswordScreen()));
+      return;
+    }
+    if (!c.recoveryEnabled) {
+      final saved = await nav
+          .push<bool>(MaterialPageRoute(builder: (_) => const RecoverySetupScreen()));
+      if (saved != true || !context.mounted) return;
+    }
+    await nav.push(MaterialPageRoute(
+        builder: (_) => const ResetPasswordScreen(title: 'Change master password')));
+  }
+
+  Future<void> _recovery(BuildContext context) async {
+    final c = VaultScope.read(context);
+    void setUp() => Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const RecoverySetupScreen()));
+    if (!c.recoveryEnabled) return setUp();
+    final change = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Account recovery is on'),
+        content: const Text(
+            'Your phone lock and security answers can reset a forgotten master password.'),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Turn off'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Change questions'),
+          ),
+        ],
+      ),
+    );
+    if (change == null || !context.mounted) return;
+    if (change) return setUp();
+    await c.removeRecovery();
+    if (context.mounted) showToast(context, 'Account recovery is off');
+  }
 
   Future<void> _erase(BuildContext context) async {
     final ctrl = TextEditingController();
@@ -261,31 +296,9 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                     textInputAction: TextInputAction.next,
                   ),
                   const SizedBox(height: 16),
-                  PasswordField(
-                    controller: _new,
-                    label: 'New password',
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => setState(() {}),
-                    validator: (v) => (v == null || v.length < 8) ? 'Use at least 8 characters' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  StrengthBar(password: _new.text),
-                  const SizedBox(height: 16),
-                  PasswordField(
-                    controller: _confirm,
-                    label: 'Confirm new password',
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _submit(),
-                    validator: (v) => v != _new.text ? 'Passwords do not match' : null,
-                  ),
+                  NewPasswordFields(password: _new, confirm: _confirm, onSubmitted: _submit),
                   const SizedBox(height: 28),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? const SizedBox.square(
-                            dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
-                        : const Text('Change password'),
-                  ),
+                  BusyButton(label: 'Change password', busy: _busy, onPressed: _submit),
                 ],
               ),
             ),

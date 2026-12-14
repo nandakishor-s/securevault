@@ -6,6 +6,7 @@ import '../../core/device_key_store.dart';
 import '../../core/vault_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'reset_password_screen.dart';
 
 class LockScreen extends StatefulWidget {
   const LockScreen({super.key});
@@ -100,9 +101,37 @@ class _LockScreenState extends State<LockScreen> {
     });
   }
 
-  String _fmt(Duration d) {
-    final m = d.inMinutes, s = d.inSeconds % 60;
-    return m > 0 ? '${m}m ${s.toString().padLeft(2, '0')}s' : '${s}s';
+  Future<void> _forgot() async {
+    final c = VaultScope.read(context);
+    if (c.recoveryEnabled) {
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const ResetPasswordScreen()));
+      return;
+    }
+    final unlock = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Forgot master password?'),
+        content: Text(c.deviceUnlockEnabled
+            ? 'Unlock with your phone lock, then go to Settings > Change master password. '
+                'You will set security questions first, then choose a new password.'
+            : 'Account recovery was not set up on this phone, so the password cannot be reset. '
+                'If you have a backup file, reinstall the app and restore it.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(c.deviceUnlockEnabled ? 'Cancel' : 'OK'),
+          ),
+          if (c.deviceUnlockEnabled)
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(88, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Use phone lock'),
+            ),
+        ],
+      ),
+    );
+    if (unlock == true && mounted) await _unlockDevice();
   }
 
   @override
@@ -144,11 +173,9 @@ class _LockScreenState extends State<LockScreen> {
                     child: (throttled || _error != null)
                         ? Padding(
                             padding: const EdgeInsets.only(top: 12),
-                            child: _Notice(
-                              text: throttled
-                                  ? 'Too many wrong attempts. Try again in ${_fmt(until.difference(DateTime.now()))}.'
-                                  : _error!,
-                            ),
+                            child: ErrorNotice(throttled
+                                ? 'Too many wrong attempts. Try again in ${formatWait(until)}.'
+                                : _error!),
                           )
                         : const SizedBox(width: double.infinity),
                   ),
@@ -168,34 +195,17 @@ class _LockScreenState extends State<LockScreen> {
                       label: const Text('Use phone lock'),
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _busy ? null : _forgot,
+                    child: const Text('Forgot password?'),
+                  ),
                 ],
               ),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: cs.errorContainer.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(children: [
-        Icon(Icons.error_outline_rounded, color: cs.onErrorContainer, size: 20),
-        const SizedBox(width: 10),
-        Expanded(child: Text(text, style: TextStyle(color: cs.onErrorContainer))),
-      ]),
     );
   }
 }

@@ -246,9 +246,8 @@ class _BackupScreenState extends State<BackupScreen> {
                   ),
                   const SectionLabel('Create backup'),
                   Text(
-                    'All ${c.entries.length} items are encrypted with AES-256 into one '
-                    '.svbackup file. Save it somewhere safe off this phone, like Google '
-                    'Drive or your computer. Without the backup password the file is useless.',
+                    'Saves all your items to one encrypted file. Keep it somewhere off this '
+                    'phone, like Google Drive or your computer.',
                     style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 16),
@@ -271,7 +270,7 @@ class _BackupScreenState extends State<BackupScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Tip: you can reuse your master password. Write it down. It cannot be recovered.',
+                    'Write this password down. Account recovery can\'t reset it.',
                     style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 18),
@@ -285,8 +284,7 @@ class _BackupScreenState extends State<BackupScreen> {
                   ),
                   const SectionLabel('Restore'),
                   Text(
-                    'Bring items back from a .svbackup file. You can merge them with your '
-                    'current items or replace everything.',
+                    'Merge a backup with your current items, or replace them.',
                     style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 16),

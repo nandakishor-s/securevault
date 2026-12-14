@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'crypto.dart';
+import 'recovery.dart';
 
 /// The on-disk vault. Everything sensitive is inside [data] (AES-256-GCM);
 /// the data key itself is only stored wrapped by the master-password key.
@@ -11,6 +12,7 @@ class VaultFile {
     required this.wrappedKey,
     required this.data,
     required this.deviceUnlock,
+    this.recovery,
   });
 
   factory VaultFile.fromJson(Map<String, dynamic> j) {
@@ -22,6 +24,9 @@ class VaultFile {
       wrappedKey: EncryptedBlob.fromJson(j['key'] as Map<String, dynamic>),
       data: EncryptedBlob.fromJson(j['data'] as Map<String, dynamic>),
       deviceUnlock: j['device'] as bool? ?? false,
+      recovery: j['recovery'] == null
+          ? null
+          : RecoveryData.fromJson(j['recovery'] as Map<String, dynamic>),
     );
   }
 
@@ -30,6 +35,9 @@ class VaultFile {
   EncryptedBlob data;
   bool deviceUnlock;
 
+  /// Null until the user sets up security questions.
+  RecoveryData? recovery;
+
   Map<String, dynamic> toJson() => {
         'format': 'securevault',
         'version': 1,
@@ -37,20 +45,27 @@ class VaultFile {
         'key': wrappedKey.toJson(),
         'data': data.toJson(),
         'device': deviceUnlock,
+        if (recovery != null) 'recovery': recovery!.toJson(),
       };
 }
 
-/// Failed-attempt counter used to slow down guessing on the lock screen.
+/// Failed-attempt counter used to slow down guessing.
 class UnlockGuard {
   const UnlockGuard({this.failed = 0, this.lockedUntil});
   final int failed;
   final DateTime? lockedUntil;
 
-  /// 5 free tries, then 30 s doubling each time, capped at 1 hour.
-  UnlockGuard registerFailure(DateTime now) {
+  /// Wrong master passwords allowed before delays start.
+  static const passwordTries = 5;
+
+  /// Security answers are easier to guess, so fewer tries.
+  static const recoveryTries = 3;
+
+  /// After [tries] failures: 30 s doubling each time, capped at 1 hour.
+  UnlockGuard registerFailure(DateTime now, {int tries = passwordTries}) {
     final f = failed + 1;
-    if (f < 5) return UnlockGuard(failed: f);
-    final secs = (30 * (1 << (f - 5).clamp(0, 7))).clamp(30, 3600);
+    if (f < tries) return UnlockGuard(failed: f);
+    final secs = (30 * (1 << (f - tries).clamp(0, 7))).clamp(30, 3600);
     return UnlockGuard(failed: f, lockedUntil: now.add(Duration(seconds: secs)));
   }
 }
@@ -65,6 +80,7 @@ class VaultRepository {
 
   File get _vault => File('${dir.path}/vault.svault');
   File get _guard => File('${dir.path}/guard.json');
+  File get _recoveryGuard => File('${dir.path}/recovery_guard.json');
 
   Future<bool> exists() => _vault.exists();
 
@@ -78,9 +94,9 @@ class VaultRepository {
     await tmp.rename(_vault.path);
   }
 
-  Future<UnlockGuard> readGuard() async {
+  Future<UnlockGuard> readGuard({bool recovery = false}) async {
     try {
-      final j = jsonDecode(await _guard.readAsString()) as Map<String, dynamic>;
+      final j = jsonDecode(await (recovery ? _recoveryGuard : _guard).readAsString()) as Map<String, dynamic>;
       final until = j['until'] as int?;
       return UnlockGuard(
         failed: j['failed'] as int? ?? 0,
@@ -91,13 +107,14 @@ class VaultRepository {
     }
   }
 
-  Future<void> writeGuard(UnlockGuard g) => _guard.writeAsString(
+  Future<void> writeGuard(UnlockGuard g, {bool recovery = false}) =>
+      (recovery ? _recoveryGuard : _guard).writeAsString(
         jsonEncode({'failed': g.failed, 'until': g.lockedUntil?.millisecondsSinceEpoch}),
         flush: true,
       );
 
   Future<void> erase() async {
-    for (final f in [_vault, _guard, File('${_vault.path}.tmp')]) {
+    for (final f in [_vault, _guard, _recoveryGuard, File('${_vault.path}.tmp')]) {
       if (await f.exists()) {
         // Overwrite before deleting (best effort on flash storage).
         final len = await f.length();
